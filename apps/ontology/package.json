@@ -1,5 +1,5 @@
 {
-  "name": "@ontology-test/app",
+  "name": "@ontology-test/ontology",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,6 +9,6 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7"
+    "@types/node": "^22.20.8"
   }
 }
