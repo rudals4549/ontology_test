@@ -7,6 +7,7 @@
     "smoke": "node --env-file=../../.env src/smoke.ts",
     "ontology-agent": "node --env-file=../../.env src/ontology-agent.ts",
     "analytics-agent": "node --env-file=../../.env src/agents/manufacturing/analyticsAgent.ts",
+    "shift-report-agent": "node --env-file=../../.env src/agents/manufacturing/shiftReportAgent.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

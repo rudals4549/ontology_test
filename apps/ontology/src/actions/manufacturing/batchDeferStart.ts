@@ -4,10 +4,11 @@ import { ActionError, type ActionContext, type ActionHandler } from "../types.ts
 /** Batch instance as exposed by the object routes (property api_names). */
 export interface BatchInstance {
   id: string;
-  recipeId: string;
+  recipeId: string | null;
   targetVolume: number | null;
   status: string;
   plannedStart: Date | null;
+  plannedTransferAt: Date | null;
   currentSugarLevel: number | null;
   currentTemperature: number | null;
   daysFermenting: number | null;
@@ -28,6 +29,7 @@ function toBatchInstance(row: ManufacturingBatch): BatchInstance {
     targetVolume: row.target_volume,
     status: row.status,
     plannedStart: row.planned_start,
+    plannedTransferAt: row.planned_transfer_at,
     currentSugarLevel: row.current_sugar_level,
     currentTemperature: row.current_temperature,
     daysFermenting: row.days_fermenting,

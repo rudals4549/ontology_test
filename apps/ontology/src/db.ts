@@ -95,10 +95,11 @@ export interface ManufacturingLine {
 
 export interface ManufacturingBatch {
   id: string;
-  recipe_id: string;
+  recipe_id: string | null;
   target_volume: number | null;
   status: string;
   planned_start: Date | null;
+  planned_transfer_at: Date | null;
   current_sugar_level: number | null;
   current_temperature: number | null;
   days_fermenting: number | null;
@@ -109,8 +110,8 @@ export interface ManufacturingBatch {
 
 export interface ManufacturingBottlingRun {
   id: string;
-  batch_id: string;
-  line_id: string;
+  batch_id: string | null;
+  line_id: string | null;
   planned_start: Date | null;
   status: string;
   assigned_operator_id: string | null;
@@ -122,6 +123,7 @@ export interface ManufacturingMaintenanceLog {
   target_id: string;
   type: string;
   status: string;
+  planned_at: Date | null;
   started_at: Date | null;
   completed_at: Date | null;
   notes: string | null;
@@ -145,7 +147,7 @@ export interface ManufacturingRecipe {
 
 export interface ManufacturingQualityTest {
   id: string;
-  batch_id: string;
+  batch_id: string | null;
   test_date: Date;
   ph: number | null;
   sugar_level: number | null;
