@@ -1,6 +1,6 @@
-import { sql, type Selectable } from "kysely";
+import { sql, type Kysely, type Selectable } from "kysely";
 import { HTTPException } from "hono/http-exception";
-import { db, type LinkTable, type ObjectTypeTable, type PropertyTable } from "./db.ts";
+import { db, type Database, type LinkTable, type ObjectTypeTable, type PropertyTable } from "./db.ts";
 import { DEFAULT_SCHEMA, isInstanceSchema, type InstanceSchema } from "./schemas.ts";
 
 export type ObjectTypeRow = Selectable<ObjectTypeTable>;
@@ -93,9 +93,10 @@ export async function countInstances(type: ObjectTypeRow): Promise<number | null
 }
 
 /** SELECT <every property as api_name> FROM <schema>.<datasource_table>. */
-export function instanceQuery(meta: TypeMeta) {
+/** `executor` lets a caller read inside its own transaction; the default is the shared pool. */
+export function instanceQuery(meta: TypeMeta, executor: Kysely<Database> = db) {
   const table = tableRef(meta.type);
-  return db
+  return executor
     .selectFrom(sql`${table}`.as("t"))
     .select(
       meta.properties.map((p) =>
@@ -114,6 +115,40 @@ export function escapeLike(text: string): string {
  * the type from the metadata except booleans; each column is compared as text, so numbers,
  * dates, arrays and json are searchable too. The text is a bound parameter.
  */
+/** Columns of the type's table that have a database default (sequence, now(), literal), by column name. */
+export async function columnsWithDefault(type: ObjectTypeRow): Promise<Set<string>> {
+  const result = await sql<{ column_name: string }>`
+    select column_name from information_schema.columns
+    where table_schema = ${type.schema} and table_name = ${type.datasource_table} and column_default is not null`.execute(db);
+  return new Set(result.rows.map((r) => r.column_name));
+}
+
+/**
+ * Inserts one row and returns it as an instance (property api_names as keys). Columns left out take their DB default, so a
+ * primary key with a default (e.g. a sequence) can be omitted. Values are bound parameters; json values are sent as text cast
+ * to jsonb, because pg would otherwise turn a JS array into a Postgres array.
+ */
+export async function insertInstance(meta: TypeMeta, values: { property: PropertyRow; value: unknown }[]): Promise<Instance> {
+  const table = tableRef(meta.type);
+  const returning = sql.join(
+    meta.properties.map((p) => sql`${sql.ref(assertIdent(p.datasource_column, "datasource_column"))} as ${sql.id(p.api_name)}`),
+  );
+  const insert =
+    values.length === 0
+      ? sql`insert into ${table} default values`
+      : sql`insert into ${table} (${sql.join(
+          values.map((v) => sql.ref(assertIdent(v.property.datasource_column, "datasource_column"))),
+        )}) values (${sql.join(
+          values.map((v) =>
+            v.property.data_type === "json" && v.value !== null ? sql`${JSON.stringify(v.value)}::jsonb` : sql`${v.value}`,
+          ),
+        )})`;
+  const result = await sql<Instance>`${insert} returning ${returning}`.execute(db);
+  const row = result.rows[0];
+  if (!row) throw new HTTPException(500, { message: "Insert returned no row" });
+  return row;
+}
+
 export function searchCondition(meta: TypeMeta, text: string) {
   const searchable = meta.properties.filter((p) => String(p.data_type) !== "boolean");
   if (searchable.length === 0) return sql<boolean>`false`;

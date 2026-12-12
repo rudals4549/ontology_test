@@ -1,4 +1,6 @@
 import type { ManufacturingBatch } from "../../db.ts";
+import { writeAudit } from "../audit.ts";
+import { inTransaction } from "../transaction.ts";
 import { ActionError, type ActionContext, type ActionHandler } from "../types.ts";
 
 /** Batch instance as exposed by the object routes (property api_names). */
@@ -22,7 +24,7 @@ export interface BatchDeferStartParams {
   newPlannedStart: string;
 }
 
-function toBatchInstance(row: ManufacturingBatch): BatchInstance {
+export function toBatchInstance(row: ManufacturingBatch): BatchInstance {
   return {
     id: row.id,
     recipeId: row.recipe_id,
@@ -60,7 +62,7 @@ export const batchDeferStart: ActionHandler<BatchInstance, BatchDeferStartParams
     );
   }
 
-  return ctx.db.transaction().execute(async (trx) => {
+  return inTransaction(ctx.db, async (trx) => {
     // Re-check status in the WHERE so a concurrent status change can't slip past the check above.
     const updated = await trx
       .updateTable("manufacturing.batch")
@@ -74,23 +76,14 @@ export const batchDeferStart: ActionHandler<BatchInstance, BatchDeferStartParams
     }
 
     // Dual snapshot: UUID FKs (survive renames) + api_names (survive deletes).
-    await trx
-      .withSchema(ctx.schema)
-      .insertInto("audit_log")
-      .values({
-        action_type_id: ctx.actionType.id,
-        action_api_name: ctx.actionType.api_name,
-        target_type_id: ctx.objectType.id,
-        target_type_api_name: ctx.objectType.api_name,
-        target_id: batch.id,
-        actor: ctx.actor,
-        params: { newPlannedStart: params.newPlannedStart },
-        result: {
-          previousPlannedStart: batch.plannedStart?.toISOString() ?? null,
-          plannedStart: newPlannedStart.toISOString(),
-        },
-      })
-      .execute();
+    await writeAudit(trx, ctx, {
+      targetId: batch.id,
+      params: { newPlannedStart: params.newPlannedStart },
+      result: {
+        previousPlannedStart: batch.plannedStart?.toISOString() ?? null,
+        plannedStart: newPlannedStart.toISOString(),
+      },
+    });
 
     return toBatchInstance(updated);
   });

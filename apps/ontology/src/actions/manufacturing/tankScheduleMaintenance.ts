@@ -1,5 +1,7 @@
 import type { ManufacturingMaintenanceLog, ManufacturingTank } from "../../db.ts";
 import { ActionError, type ActionContext, type ActionHandler } from "../types.ts";
+import { writeAudit } from "../audit.ts";
+import { inTransaction } from "../transaction.ts";
 
 /** Tank instance as exposed by the object routes (property api_names). */
 export interface TankInstance {
@@ -84,7 +86,7 @@ export const tankScheduleMaintenance: ActionHandler<TankInstance, TankScheduleMa
     );
   }
 
-  return ctx.db.transaction().execute(async (trx) => {
+  return inTransaction(ctx.db, async (trx) => {
     // Lock the tank row and re-read it, so two concurrent requests cannot both pass the checks below.
     const current = await trx
       .selectFrom("manufacturing.tank")
@@ -144,24 +146,15 @@ export const tankScheduleMaintenance: ActionHandler<TankInstance, TankScheduleMa
       .executeTakeFirstOrThrow();
 
     // Dual snapshot: UUID FKs (survive renames) + api_names (survive deletes).
-    await trx
-      .withSchema(ctx.schema)
-      .insertInto("audit_log")
-      .values({
-        action_type_id: ctx.actionType.id,
-        action_api_name: ctx.actionType.api_name,
-        target_type_id: ctx.objectType.id,
-        target_type_api_name: ctx.objectType.api_name,
-        target_id: tank.id,
-        actor: ctx.actor,
-        params: { type: params.type, plannedAt: params.plannedAt, notes: params.notes },
-        result: {
-          maintenanceLogId: log.id,
-          previousStatus: current.status,
-          status: updatedTank.status,
-        },
-      })
-      .execute();
+    await writeAudit(trx, ctx, {
+      targetId: tank.id,
+      params: { type: params.type, plannedAt: params.plannedAt, notes: params.notes },
+      result: {
+        maintenanceLogId: log.id,
+        previousStatus: current.status,
+        status: updatedTank.status,
+      },
+    });
 
     return { tank: toTankInstance(updatedTank), maintenanceLog: toMaintenanceLogInstance(log) };
   });

@@ -10,6 +10,8 @@ import {
   inList,
   instanceQuery,
   loadType,
+  columnsWithDefault,
+  insertInstance,
   loadTypeById,
   orderByColumn,
   outboundIsMany,
@@ -364,6 +366,99 @@ function filterCondition(meta: TypeMeta, f: { property: string; op: FilterOp; va
 
 // Body: { filters?: [{ property, op, value? }], limit?, offset? } — all filters are ANDed.
 // Same row shape as the GET list route, plus `total` (matches ignoring limit/offset).
+// --- create -----------------------------------------------------------------------------------------------------------------
+
+/** JSON Schema for one property's value, from its metadata data_type. */
+function valueSchema(prop: PropertyRow): Record<string, unknown> {
+  switch (prop.data_type) {
+    case "string":
+    case "enum":
+      return { type: "string" };
+    case "number":
+      return { type: "number" };
+    case "datetime":
+      return { type: "string", format: "date-time" };
+    case "string[]":
+      return { type: "array", items: { type: "string" } };
+    case "json":
+      // Any JSON value; a required one just may not be null.
+      return prop.required ? { not: { type: "null" } } : {};
+    default:
+      throw new HTTPException(500, { message: `Unsupported data type ${String(prop.data_type)} on ${prop.api_name}` });
+  }
+}
+
+/**
+ * The body must be an object with only this type's properties. A required property must be present and not null, unless its
+ * column has a database default (a sequence id, `now()`, ...): then it may be left out and the database fills it in.
+ * Optional properties may be null.
+ */
+function createBodyValidator(meta: TypeMeta, hasDefault: Set<string>) {
+  const properties: Record<string, unknown> = {};
+  const required: string[] = [];
+  for (const p of meta.properties) {
+    const base = valueSchema(p);
+    if (p.required) {
+      properties[p.api_name] = base;
+      if (!hasDefault.has(p.datasource_column)) required.push(p.api_name);
+    } else {
+      properties[p.api_name] = { anyOf: [base, { type: "null" }] };
+    }
+  }
+  return new Validator({ type: "object", properties, required, additionalProperties: false } as ConstructorParameters<typeof Validator>[0], "2020-12");
+}
+
+/** Maps a database error from the insert to a client error; anything unexpected is rethrown (500). */
+function insertError(meta: TypeMeta, err: unknown): never {
+  const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
+  const column = typeof err === "object" && err !== null && "column" in err ? String(err.column) : "";
+  const prop = meta.properties.find((p) => p.datasource_column === column);
+  const name = meta.type.api_name;
+  if (code === "23502") {
+    throw new HTTPException(400, { message: `Missing required value${prop ? ` for ${prop.api_name}` : ""}` });
+  }
+  if (code === "23505") throw new HTTPException(409, { message: `A ${name} with this key already exists` });
+  if (code === "23503") throw new HTTPException(422, { message: `A value refers to an object that does not exist` });
+  if (code === "23514") throw new HTTPException(400, { message: `A value is not allowed for ${name}` });
+  // SQLSTATE class 22 = data exception (e.g. 5.5 for an integer column, out-of-range value).
+  if (code.startsWith("22")) throw new HTTPException(400, { message: `A value is not valid for its property` });
+  throw err;
+}
+
+// POST /api/objects/:type  with the new instance's properties as the JSON body
+objects.post("/:type", async (c) => {
+  const ms = resolveMetaSchema(c.req.query("schema"));
+  const meta = await loadType(ms, c.req.param("type"));
+  if (!meta.type.edits_enabled) {
+    throw new HTTPException(403, { message: `Type ${meta.type.api_name} does not allow edits` });
+  }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw new HTTPException(400, { message: "Body must be valid JSON" });
+  }
+  const verdict = createBodyValidator(meta, await columnsWithDefault(meta.type)).validate(body);
+  if (!verdict.valid) {
+    return c.json(
+      { error: "Invalid body", details: verdict.errors.map((e) => ({ path: e.instanceLocation, message: e.error })) },
+      400,
+    );
+  }
+
+  const input = body as Record<string, unknown>;
+  const values = meta.properties.filter((p) => Object.hasOwn(input, p.api_name)).map((p) => ({ property: p, value: input[p.api_name] }));
+
+  let created: Instance;
+  try {
+    created = await insertInstance(meta, values);
+  } catch (err) {
+    insertError(meta, err);
+  }
+  return c.json({ objectType: meta.type.api_name, id: created[primaryKey(meta).api_name], properties: created }, 201);
+});
+
 objects.post("/:type/query", async (c) => {
   const ms = resolveMetaSchema(c.req.query("schema"));
   const meta = await loadType(ms, c.req.param("type"));

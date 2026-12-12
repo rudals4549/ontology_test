@@ -155,6 +155,21 @@ export interface ManufacturingQualityTest {
   tested_by: string | null;
 }
 
+/** Proposal rows (see sql/03-manufacturing-proposal.sql). Same shape in every instance schema that has proposals. */
+export interface ProposalTable {
+  id: Generated<string>;
+  type: string;
+  target_id: string;
+  params: Json;
+  rationale: string;
+  status: Generated<"pending" | "approved" | "rejected">;
+  proposed_by: string;
+  proposed_at: Generated<Date>;
+  reviewed_by: string | null;
+  reviewed_at: Date | null;
+  decision_note: string | null;
+}
+
 export interface Database {
   // schema-agnostic
   object_type: ObjectTypeTable;
@@ -162,6 +177,7 @@ export interface Database {
   link: LinkTable;
   action_type: ActionTypeTable;
   audit_log: AuditLogTable;
+  proposal: ProposalTable;
 
   // schema-prefixed instance tables
   "manufacturing.tank": ManufacturingTank;

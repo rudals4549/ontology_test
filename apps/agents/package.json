@@ -8,6 +8,7 @@
     "ontology-agent": "node --env-file=../../.env src/ontology-agent.ts",
     "analytics-agent": "node --env-file=../../.env src/agents/manufacturing/analyticsAgent.ts",
     "shift-report-agent": "node --env-file=../../.env src/agents/manufacturing/shiftReportAgent.ts",
+    "ingredient-delivery-disruption-agent": "node --env-file=../../.env src/agents/manufacturing/ingredientDeliveryDisruptionAgent.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

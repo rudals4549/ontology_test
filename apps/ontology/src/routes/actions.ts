@@ -61,6 +61,7 @@ actions.post("/:type/:id/actions/:actionName", async (c) => {
       db,
       schema: ms,
       actor: c.req.header("x-actor") ?? "anonymous",
+      callerIdentity: c.req.header("x-caller-identity") || undefined,
       objectType: meta.type,
       actionType,
     });

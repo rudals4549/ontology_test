@@ -175,13 +175,22 @@ export interface ActionResult {
   result: unknown;
 }
 
-/** POST /api/objects/:type/:id/actions/:actionName — body is the action's parameters object. */
-export function runAction(type: string, id: string, actionApiName: string, params: Record<string, unknown>): Promise<ActionResult> {
+/**
+ * POST /api/objects/:type/:id/actions/:actionName — body is the action's parameters object.
+ * `headers` are extra request headers, e.g. `x-caller-identity` (who is calling; the server records it as the audit actor).
+ */
+export function runAction(
+  type: string,
+  id: string,
+  actionApiName: string,
+  params: Record<string, unknown>,
+  headers: Record<string, string> = {},
+): Promise<ActionResult> {
   return request(
     `/api/objects/${encodeURIComponent(type)}/${encodeURIComponent(id)}/actions/${encodeURIComponent(actionApiName)}`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(params),
     },
   );

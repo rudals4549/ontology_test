@@ -1,11 +1,12 @@
 import { Button, Tooltip, type IconName } from "@blueprintjs/core";
 
-export type AppId = "ontology-manager" | "object-explorer" | "batch-investigation";
+export type AppId = "ontology-manager" | "object-explorer" | "batch-investigation" | "proposals-queue";
 
 export const APPS: { id: AppId; label: string; icon: IconName }[] = [
   { id: "ontology-manager", label: "Ontology Manager", icon: "cube" },
   { id: "object-explorer", label: "Object Explorer", icon: "search-template" },
   { id: "batch-investigation", label: "Batch Investigation", icon: "timeline-line-chart" },
+  { id: "proposals-queue", label: "Proposals Queue", icon: "inbox" },
 ];
 
 /** Thin rail for switching between apps. */

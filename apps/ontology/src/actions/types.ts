@@ -11,6 +11,10 @@ export interface ActionContext {
   /** Schema whose metadata/audit tables this invocation runs against. */
   schema: InstanceSchema;
   actor: string;
+  /** Identity of the calling program (x-caller-identity header, e.g. an agent's name); absent for plain callers. */
+  callerIdentity?: string;
+  /** Set when the action runs because an approved Proposal authorized it; recorded in the action's audit entry. */
+  authorizedByProposal?: string;
   objectType: ObjectTypeRow;
   actionType: ActionTypeRow;
 }
