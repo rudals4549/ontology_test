@@ -61,6 +61,22 @@ export interface ActionTypeTable {
   object_type_id: string;
   description: string | null;
   parameter_schema: Json;
+  /** Callers (x-caller-identity values) allowed to run the action. NULL or empty: unrestricted. */
+  allowed_callers: string[] | null;
+}
+
+/** One row per access decision on an action call (allowed or denied). Schema-agnostic, like audit_log. */
+export interface AccessLogTable {
+  id: Generated<string>;
+  caller_identity: string;
+  /** api_name of the action, e.g. "approve" */
+  action_type: string;
+  /** api_name of the object type the action was called on, e.g. "proposal" */
+  target_type: string;
+  target_id: string;
+  decision: "allowed" | "denied";
+  reason: string;
+  timestamp: Generated<Date>;
 }
 
 export interface AuditLogTable {
@@ -240,6 +256,7 @@ export interface Database {
   link: LinkTable;
   action_type: ActionTypeTable;
   audit_log: AuditLogTable;
+  access_log: AccessLogTable;
   proposal: ProposalTable;
 
   // schema-prefixed instance tables

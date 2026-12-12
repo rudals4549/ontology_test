@@ -35,6 +35,32 @@ actions.post("/:type/:id/actions/:actionName", async (c) => {
     throw new HTTPException(404, { message: `Unknown action ${actionName} on ${meta.type.api_name}` });
   }
 
+  // Access check: after the action type is resolved and before anything else about the request is looked at (body, target, handler).
+  // Every decision is logged, allowed or denied. The identity is the x-caller-identity header, "system" when there is none.
+  const caller = c.req.header("x-caller-identity") || "system";
+  const allowedCallers = actionType.allowed_callers;
+  const restricted = allowedCallers !== null && allowedCallers.length > 0;
+  const allowed = !restricted || allowedCallers.includes(caller);
+  await db
+    .withSchema(ms)
+    .insertInto("access_log")
+    .values({
+      caller_identity: caller,
+      action_type: actionType.api_name,
+      target_type: meta.type.api_name,
+      target_id: id,
+      decision: allowed ? "allowed" : "denied",
+      reason: !restricted
+        ? "the action has no caller restriction"
+        : allowed
+          ? `caller is in allowed_callers [${allowedCallers.join(", ")}]`
+          : `caller is not in allowed_callers [${allowedCallers.join(", ")}]`,
+    })
+    .execute(); // not inside the action's transaction: a denial, or an action that fails later, must still leave its row
+  if (!allowed) {
+    throw new HTTPException(403, { message: `Caller '${caller}' is not allowed to run ${meta.type.api_name}.${actionType.api_name}` });
+  }
+
   const key = `${meta.type.api_name}.${actionType.api_name}`;
   if (!Object.hasOwn(actionHandlers, key)) {
     throw new HTTPException(501, { message: `No handler registered for ${key}` });
