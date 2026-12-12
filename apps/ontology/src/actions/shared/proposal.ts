@@ -15,7 +15,7 @@ export interface ProposalInstance {
   targetId: string;
   params: unknown;
   rationale: string;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "escalated";
   proposedBy: string;
   proposedAt: Date;
   reviewedBy: string | null;
@@ -43,31 +43,51 @@ export function toProposalInstance(row: ProposalRow): ProposalInstance {
   };
 }
 
-/** Locks the proposal row and re-reads it, so two concurrent decisions cannot both see it as pending. */
-export async function lockPendingProposal(trx: Kysely<Database>, ctx: ActionContext, id: string, verb: string): Promise<ProposalRow> {
+type ProposalStatus = ProposalRow["status"];
+
+/** A proposal that has not been decided yet. An escalated proposal is still open: a human can approve or reject it later. */
+export const OPEN_STATUSES: ProposalStatus[] = ["pending", "escalated"];
+
+/**
+ * Locks the proposal row and re-reads it, so two concurrent decisions cannot both see the same status. The proposal must be in
+ * one of `allowed` (approve and reject: pending or escalated; escalate: pending only).
+ */
+export async function lockProposal(
+  trx: Kysely<Database>,
+  ctx: ActionContext,
+  id: string,
+  verb: string,
+  allowed: ProposalStatus[],
+): Promise<ProposalRow> {
   const row = await trx.withSchema(ctx.schema).selectFrom("proposal").selectAll().where("id", "=", id).forUpdate().executeTakeFirst();
   if (!row) throw new ActionError(404, `Proposal ${id} no longer exists`);
-  if (row.status !== "pending") {
-    throw new ActionError(409, `Proposal ${id} cannot be ${verb}: status is '${row.status}', expected 'pending'`);
+  if (!allowed.includes(row.status)) {
+    const expected = allowed.map((s) => `'${s}'`).join(" or ");
+    throw new ActionError(409, `Proposal ${id} cannot be ${verb}: status is '${row.status}', expected ${expected}`);
   }
   return row;
 }
 
-/** Writes the decision onto the proposal. The reviewer is the caller, the time comes from the pinned server clock. */
+/**
+ * Writes a decision onto the proposal (the new status and the decision note). The reviewer is the caller, the time comes from the
+ * pinned server clock. A later decision on an escalated proposal overwrites the escalation's reviewer, time and note on the row;
+ * the escalation itself stays in the audit log.
+ */
 export async function recordDecision(
   trx: Kysely<Database>,
   ctx: ActionContext,
   id: string,
-  status: "approved" | "rejected",
+  from: ProposalStatus[],
+  status: "approved" | "rejected" | "escalated",
   reviewedBy: string,
-  params: ProposalDecisionParams,
+  note: string | undefined,
 ): Promise<ProposalRow> {
   return trx
     .withSchema(ctx.schema)
     .updateTable("proposal")
-    .set({ status, reviewed_by: reviewedBy, reviewed_at: new Date(), decision_note: params.decisionNote ?? null })
+    .set({ status, reviewed_by: reviewedBy, reviewed_at: new Date(), decision_note: note ?? null })
     .where("id", "=", id)
-    .where("status", "=", "pending")
+    .where("status", "in", from)
     .returningAll()
     .executeTakeFirstOrThrow();
 }

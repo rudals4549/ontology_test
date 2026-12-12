@@ -162,12 +162,24 @@ export interface ProposalTable {
   target_id: string;
   params: Json;
   rationale: string;
-  status: Generated<"pending" | "approved" | "rejected">;
+  status: Generated<"pending" | "approved" | "rejected" | "escalated">;
   proposed_by: string;
   proposed_at: Generated<Date>;
   reviewed_by: string | null;
   reviewed_at: Date | null;
   decision_note: string | null;
+}
+
+/** Flag logs (see sql/04-manufacturing-flag-log.sql): a concern raised on a batch. */
+export interface ManufacturingFlagLog {
+  id: Generated<string>;
+  batch_id: string;
+  reason: string;
+  severity: "low" | "medium" | "high";
+  status: Generated<"open" | "resolved" | "dismissed">;
+  flagged_by: string;
+  flagged_at: Date;
+  resolved_at: Date | null;
 }
 
 export interface Database {
@@ -188,6 +200,7 @@ export interface Database {
   "manufacturing.operator": ManufacturingOperator;
   "manufacturing.recipe": ManufacturingRecipe;
   "manufacturing.quality_test": ManufacturingQualityTest;
+  "manufacturing.flag_log": ManufacturingFlagLog;
 }
 
 // Compile-time guard: every key above that is schema-prefixed must use a known instance schema.

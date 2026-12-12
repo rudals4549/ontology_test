@@ -11,6 +11,9 @@ export interface ProposalRow {
   rationale: string;
   params: unknown;
   status: string;
+  /** Set when the proposal was escalated (or decided): who acted, and their note. */
+  reviewedBy: string | null;
+  decisionNote: string | null;
 }
 
 export function toProposalRow(d: InstanceData): ProposalRow {
@@ -23,6 +26,8 @@ export function toProposalRow(d: InstanceData): ProposalRow {
     rationale: String(d.rationale ?? ""),
     params: d.params,
     status: String(d.status),
+    reviewedBy: d.reviewedBy == null ? null : String(d.reviewedBy),
+    decisionNote: d.decisionNote == null ? null : String(d.decisionNote),
   };
 }
 

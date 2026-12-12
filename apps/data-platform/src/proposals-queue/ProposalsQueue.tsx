@@ -19,7 +19,8 @@ function errorText(err: unknown): string {
 }
 
 export function ProposalsQueue() {
-  const [rows, setRows] = useState<ProposalRow[] | null>(null);
+  /** The two open lanes: escalated (a verifier handed it to a human) and pending (not yet looked at). */
+  const [lanes, setLanes] = useState<{ escalated: ProposalRow[]; pending: ProposalRow[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   /** proposal id -> the decision being sent right now */
@@ -31,8 +32,11 @@ export function ProposalsQueue() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const data = await listFiltered("proposal", { status: "pending" });
-      setRows(sortQueue(data.map(toProposalRow)));
+      const [escalated, pending] = await Promise.all([
+        listFiltered("proposal", { status: "escalated" }),
+        listFiltered("proposal", { status: "pending" }),
+      ]);
+      setLanes({ escalated: sortQueue(escalated.map(toProposalRow)), pending: sortQueue(pending.map(toProposalRow)) });
       setLoadError(null);
     } catch (err) {
       setLoadError(errorText(err));
@@ -58,9 +62,114 @@ export function ProposalsQueue() {
       setBusy(({ [row.id]: _done, ...rest }) => rest);
     }
     // Decided: it is no longer pending. Drop it right away, then re-read the queue from the server.
-    setRows((current) => current && current.filter((r) => r.id !== row.id));
+    setLanes((current) =>
+      current && { escalated: current.escalated.filter((r) => r.id !== row.id), pending: current.pending.filter((r) => r.id !== row.id) },
+    );
     void toaster.current?.show({ message: `${row.id} ${PAST_TENSE[decision]} by ${REVIEWER}`, intent: decision === "approve" ? "success" : "none", timeout: 4000 });
     await load();
+  }
+
+  function renderLane(title: string, hint: string, intent: "danger" | "warning", rows: ProposalRow[]) {
+    const escalated = title === "Escalated";
+    return (
+      <section className="pq-lane" key={title}>
+        <div className="pq-lane-head">
+          <Tag intent={intent} round>
+            {rows.length}
+          </Tag>
+          <span className="pq-lane-title">{title}</span>
+          <span className="pq-muted">{hint}</span>
+        </div>
+        <Card className="pq-card" elevation={0}>
+          <HTMLTable className="pq-table">
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Target</th>
+                <th>Proposed by</th>
+                <th>Proposed at</th>
+                <th>Rationale</th>
+                <th>Parameters</th>
+                <th>{escalated ? "Escalation" : "Status"}</th>
+                <th aria-label="Decision" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const sending = busy[r.id];
+                const error = rowErrors[r.id];
+                return (
+                  <Fragment key={r.id}>
+                    <tr className={error ? "pq-has-error" : undefined}>
+                      <td>
+                        <code>{r.type}</code>
+                        <div className="pq-muted">{r.id}</div>
+                      </td>
+                      <td>
+                        {r.targetId} <span className="pq-muted">{targetTypeOf(r.type)}</span>
+                      </td>
+                      <td>{r.proposedBy}</td>
+                      <td className="pq-nowrap">{formatDateTime(r.proposedAt)}</td>
+                      <td className="pq-rationale">{r.rationale}</td>
+                      <td>
+                        <dl className="pq-params">
+                          {formatParams(r.params).map((p) => (
+                            <Fragment key={p.label}>
+                              <dt>{p.label}</dt>
+                              <dd>{p.value}</dd>
+                            </Fragment>
+                          ))}
+                        </dl>
+                      </td>
+                      <td className="pq-rationale">
+                        <Tag minimal intent={intent}>
+                          {r.status}
+                        </Tag>
+                        {escalated && (
+                          <div className="pq-escalation">
+                            {r.reviewedBy && <div className="pq-muted">by {r.reviewedBy}</div>}
+                            {r.decisionNote}
+                          </div>
+                        )}
+                      </td>
+                      <td className="pq-actions">
+                        <Button
+                          small
+                          intent="success"
+                          icon="tick"
+                          text="Approve"
+                          loading={sending === "approve"}
+                          disabled={sending !== undefined}
+                          onClick={() => void decide(r, "approve")}
+                        />
+                        <Button
+                          small
+                          intent="danger"
+                          icon="cross"
+                          text="Reject"
+                          loading={sending === "reject"}
+                          disabled={sending !== undefined}
+                          onClick={() => void decide(r, "reject")}
+                        />
+                      </td>
+                    </tr>
+                    {error && (
+                      <tr className="pq-error-row">
+                        <td colSpan={8}>
+                          <Callout intent="danger" icon="error" title={`${r.id} is still ${r.status}`} compact>
+                            {error}
+                          </Callout>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </HTMLTable>
+        </Card>
+      </section>
+    );
   }
 
   return (
@@ -71,13 +180,13 @@ export function ProposalsQueue() {
         </div>
         <div className="pq-heading">
           <div className="pq-title">Proposals Queue</div>
-          <div className="pq-subtitle">Pending proposals · acting as {REVIEWER}</div>
+          <div className="pq-subtitle">Escalated and pending proposals · acting as {REVIEWER}</div>
         </div>
-        <Button icon="refresh" text="Refresh" loading={refreshing && rows !== null} onClick={() => void load()} />
+        <Button icon="refresh" text="Refresh" loading={refreshing && lanes !== null} onClick={() => void load()} />
       </header>
 
       <div className="pq-body">
-        {rows === null ? (
+        {lanes === null ? (
           loadError ? (
             <NonIdealState
               icon="error"
@@ -89,97 +198,22 @@ export function ProposalsQueue() {
             <Spinner className="pq-spinner" />
           )
         ) : (
-          <Card className="pq-card" elevation={0}>
+          <>
             {loadError && (
               <Callout intent="danger" icon="error" title="Could not refresh the queue" className="pq-callout">
                 {loadError}
               </Callout>
             )}
-            {rows.length === 0 ? (
-              <NonIdealState icon="tick-circle" title="No pending proposals" description="Everything has been reviewed." />
-            ) : (
-              <HTMLTable className="pq-table">
-                <thead>
-                  <tr>
-                    <th>Type</th>
-                    <th>Target</th>
-                    <th>Proposed by</th>
-                    <th>Proposed at</th>
-                    <th>Rationale</th>
-                    <th>Parameters</th>
-                    <th>Status</th>
-                    <th aria-label="Decision" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => {
-                    const pending = busy[r.id];
-                    const error = rowErrors[r.id];
-                    return (
-                      <Fragment key={r.id}>
-                        <tr className={error ? "pq-has-error" : undefined}>
-                          <td>
-                            <code>{r.type}</code>
-                            <div className="pq-muted">{r.id}</div>
-                          </td>
-                          <td>
-                            {r.targetId} <span className="pq-muted">{targetTypeOf(r.type)}</span>
-                          </td>
-                          <td>{r.proposedBy}</td>
-                          <td className="pq-nowrap">{formatDateTime(r.proposedAt)}</td>
-                          <td className="pq-rationale">{r.rationale}</td>
-                          <td>
-                            <dl className="pq-params">
-                              {formatParams(r.params).map((p) => (
-                                <Fragment key={p.label}>
-                                  <dt>{p.label}</dt>
-                                  <dd>{p.value}</dd>
-                                </Fragment>
-                              ))}
-                            </dl>
-                          </td>
-                          <td>
-                            <Tag minimal intent="warning">
-                              {r.status}
-                            </Tag>
-                          </td>
-                          <td className="pq-actions">
-                            <Button
-                              small
-                              intent="success"
-                              icon="tick"
-                              text="Approve"
-                              loading={pending === "approve"}
-                              disabled={pending !== undefined}
-                              onClick={() => void decide(r, "approve")}
-                            />
-                            <Button
-                              small
-                              intent="danger"
-                              icon="cross"
-                              text="Reject"
-                              loading={pending === "reject"}
-                              disabled={pending !== undefined}
-                              onClick={() => void decide(r, "reject")}
-                            />
-                          </td>
-                        </tr>
-                        {error && (
-                          <tr className="pq-error-row">
-                            <td colSpan={8}>
-                              <Callout intent="danger" icon="error" title={`${r.id} is still pending`} compact>
-                                {error}
-                              </Callout>
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </HTMLTable>
+            {lanes.escalated.length === 0 && lanes.pending.length === 0 && (
+              <Card className="pq-card" elevation={0}>
+                <NonIdealState icon="tick-circle" title="No open proposals" description="Everything has been reviewed." />
+              </Card>
             )}
-          </Card>
+            {lanes.escalated.length > 0 && (
+              renderLane("Escalated", "A verifier handed these to you. Approve or reject them here.", "danger", lanes.escalated)
+            )}
+            {lanes.pending.length > 0 && renderLane("Pending", "Not yet reviewed.", "warning", lanes.pending)}
+          </>
         )}
       </div>
       <OverlayToaster ref={toaster} position="top" />

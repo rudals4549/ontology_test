@@ -25,7 +25,10 @@ export async function createObject(toolName: string, type: string, makeBody: () 
     const text = await res.text();
     if (!res.ok) return asText(`${toolName} failed (${res.status}): ${text}`, true);
     const created = JSON.parse(text) as { id?: unknown };
-    if (typeof created.id !== "string") return asText(`${toolName}: the server did not return an id: ${text}`, true);
+    // The id is text in some schemas ("PR-1") and a number in others (an identity column): both are valid ids.
+    if (typeof created.id !== "string" && typeof created.id !== "number") {
+      return asText(`${toolName}: the object was created but the server did not return its id: ${text}`, true);
+    }
     return asText(JSON.stringify({ proposalId: created.id, status: "pending" }));
   } catch (err) {
     return asText(`${toolName} could not create the object: ${err instanceof Error ? err.message : String(err)}`, true);

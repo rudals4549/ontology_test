@@ -417,6 +417,8 @@ function insertError(meta: TypeMeta, err: unknown): never {
   if (code === "23502") {
     throw new HTTPException(400, { message: `Missing required value${prop ? ` for ${prop.api_name}` : ""}` });
   }
+  // 428C9 = a value was given for a GENERATED ALWAYS column (e.g. an identity id): the database owns that value.
+  if (code === "428C9") throw new HTTPException(400, { message: `A value cannot be set for ${prop ? prop.api_name : "a generated property"}: the database generates it` });
   if (code === "23505") throw new HTTPException(409, { message: `A ${name} with this key already exists` });
   if (code === "23503") throw new HTTPException(422, { message: `A value refers to an object that does not exist` });
   if (code === "23514") throw new HTTPException(400, { message: `A value is not allowed for ${name}` });

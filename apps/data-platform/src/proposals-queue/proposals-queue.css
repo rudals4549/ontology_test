@@ -102,3 +102,20 @@
 .pq-error-row td {
   padding-top: 0;
 }
+
+.pq-lane + .pq-lane {
+  margin-top: 20px;
+}
+.pq-lane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.pq-lane-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pq-escalation {
+  margin-top: 6px;
+}

@@ -115,11 +115,12 @@ export function escapeLike(text: string): string {
  * the type from the metadata except booleans; each column is compared as text, so numbers,
  * dates, arrays and json are searchable too. The text is a bound parameter.
  */
-/** Columns of the type's table that have a database default (sequence, now(), literal), by column name. */
+/** Columns of the type's table that the database fills in when omitted (a default, or an identity column), by column name. */
 export async function columnsWithDefault(type: ObjectTypeRow): Promise<Set<string>> {
   const result = await sql<{ column_name: string }>`
     select column_name from information_schema.columns
-    where table_schema = ${type.schema} and table_name = ${type.datasource_table} and column_default is not null`.execute(db);
+    where table_schema = ${type.schema} and table_name = ${type.datasource_table}
+      and (column_default is not null or is_identity = 'YES')`.execute(db);
   return new Set(result.rows.map((r) => r.column_name));
 }
 
