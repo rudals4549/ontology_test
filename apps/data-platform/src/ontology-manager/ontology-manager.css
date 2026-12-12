@@ -1,0 +1,189 @@
+/* Ontology Manager — layout and look follow ui-moodboard/OMA-*.png */
+
+.om-root {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: #f6f7f9;
+  color: #1c2127;
+}
+
+/* ---- main ---- */
+.om-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 24px 32px 48px;
+}
+.om-main-spinner {
+  margin-top: 80px;
+}
+.om-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1200px;
+}
+.om-muted {
+  color: #5f6b7c;
+}
+.om-empty {
+  color: #5f6b7c;
+  padding: 8px 0;
+}
+
+/* ---- header ---- */
+.om-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.om-header-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  background: #e6f1fb;
+  border: 1px solid #c5ddf3;
+  border-radius: 3px;
+  color: #2d72d2;
+}
+.om-title {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* ---- cards ---- */
+.om-card {
+  padding: 0;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  box-shadow: none;
+}
+.om-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 24px;
+  border-bottom: 1px solid #e5e8eb;
+}
+.om-card-title {
+  font-weight: 600;
+}
+.om-card-body {
+  padding: 12px 24px 16px;
+}
+
+/* info card: label / value rows on the left, status block on the right */
+.om-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+.om-info-main {
+  padding: 12px 24px;
+}
+.om-info-side {
+  border-left: 1px solid #e5e8eb;
+}
+.om-side-section {
+  padding: 12px 24px;
+}
+.om-side-section + .om-side-section {
+  border-top: 1px solid #e5e8eb;
+}
+.om-field {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+.om-info-side .om-field {
+  grid-template-columns: 90px minmax(0, 1fr);
+}
+.om-field-label {
+  color: #5f6b7c;
+}
+.om-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* properties + action types */
+.om-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.om-property-row,
+.om-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+}
+.om-type-icon,
+.om-action-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 3px;
+  background: #f1f3f5;
+  border: 1px solid #dce0e5;
+  color: #5f6b7c;
+}
+.om-action-icon {
+  background: #2d72d2;
+  border-color: #2d72d2;
+  color: #fff;
+}
+.om-action-name {
+  font-weight: 500;
+}
+.om-tag-title {
+  background: #e1f3ec !important;
+  color: #1c6e42 !important;
+}
+.om-tag-pk {
+  background: #ece9fb !important;
+  color: #5642a6 !important;
+}
+.om-divider {
+  height: 1px;
+  background: #e5e8eb;
+  margin: 8px 0;
+}
+
+/* links */
+.om-links-table {
+  width: 100%;
+}
+.om-links-table th,
+.om-links-table td {
+  padding: 10px 24px !important;
+  vertical-align: middle !important;
+}
+.om-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2d72d2;
+  cursor: pointer;
+  font: inherit;
+}
+.om-link-button:hover {
+  text-decoration: underline;
+}

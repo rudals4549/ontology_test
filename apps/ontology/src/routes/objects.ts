@@ -11,7 +11,9 @@ import {
   orderByColumn,
   outboundIsMany,
   primaryKey,
+  countWhere,
   resolveMetaSchema,
+  searchCondition,
   type Instance,
   type PropertyRow,
   type TypeMeta,
@@ -20,9 +22,19 @@ import { db } from "../db.ts";
 
 export const objects = new Hono();
 
-const RESERVED_PARAMS = new Set(["schema", "limit", "offset"]);
+const RESERVED_PARAMS = new Set(["schema", "limit", "offset", "q"]);
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
+const MAX_QUERY_LENGTH = 200;
+
+function searchText(raw: string | undefined): string | undefined {
+  const text = raw?.trim();
+  if (!text) return undefined;
+  if (text.length > MAX_QUERY_LENGTH) {
+    throw new HTTPException(400, { message: `q must be at most ${MAX_QUERY_LENGTH} characters` });
+  }
+  return text;
+}
 
 function intParam(raw: string | undefined, name: string, def: number, min: number, max: number): number {
   if (raw === undefined) return def;
@@ -55,7 +67,38 @@ function coerce(prop: PropertyRow, raw: string): unknown {
   }
 }
 
-// GET /api/objects/:type?<propertyApiName>=<value>&limit=&offset=
+// GET /api/objects/search?q=<text>[&limit=<per type>] — search every object type, grouped by type.
+// Registered before "/:type" so that "search" is not read as a type name.
+objects.get("/search", async (c) => {
+  const ms = resolveMetaSchema(c.req.query("schema"));
+  const text = searchText(c.req.query("q"));
+  if (!text) throw new HTTPException(400, { message: "q is required" });
+  const limit = intParam(c.req.query("limit"), "limit", 10, 1, 50);
+
+  const types = await db.withSchema(ms).selectFrom("object_type").select("api_name").orderBy("name").execute();
+  const groups = await Promise.all(
+    types.map(async ({ api_name }) => {
+      const meta = await loadType(ms, api_name);
+      const condition = searchCondition(meta, text);
+      const [total, data] = await Promise.all([
+        countWhere(meta.type, condition),
+        fetchMatches(meta, condition, limit),
+      ]);
+      return { objectType: meta.type.api_name, objectTypeName: meta.type.name, total, data };
+    }),
+  );
+  return c.json({ query: text, results: groups.filter((g) => g.total > 0) });
+});
+
+async function fetchMatches(meta: TypeMeta, condition: ReturnType<typeof searchCondition>, limit: number) {
+  return (await instanceQuery(meta)
+    .where(condition)
+    .orderBy(orderByColumn(primaryKey(meta).datasource_column))
+    .limit(limit)
+    .execute()) as Instance[];
+}
+
+// GET /api/objects/:type?<propertyApiName>=<value>&q=<text>&limit=&offset=
 objects.get("/:type", async (c) => {
   const ms = resolveMetaSchema(c.req.query("schema"));
   const meta = await loadType(ms, c.req.param("type"));
@@ -70,6 +113,9 @@ objects.get("/:type", async (c) => {
     const column = prop.datasource_column;
     query = query.where(coerced.length === 1 ? eq(column, coerced[0]) : inList(column, coerced));
   }
+
+  const text = searchText(c.req.query("q"));
+  if (text) query = query.where(searchCondition(meta, text));
 
   const limit = intParam(c.req.query("limit"), "limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
   const offset = intParam(c.req.query("offset"), "offset", 0, 0, Number.MAX_SAFE_INTEGER);

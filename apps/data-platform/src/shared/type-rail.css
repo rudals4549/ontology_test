@@ -1,0 +1,30 @@
+/* Left rail shared by Ontology Manager and Object Explorer */
+
+.om-rail {
+  flex: 0 0 280px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid #dce0e5;
+  overflow-y: auto;
+}
+.om-rail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  font-weight: 600;
+  border-bottom: 1px solid #e5e8eb;
+}
+.om-rail-total {
+  margin-left: auto;
+  color: #5f6b7c;
+  font-weight: 400;
+}
+.om-rail-menu {
+  padding: 8px;
+}
+.om-rail-spinner {
+  margin: 24px auto;
+}
+

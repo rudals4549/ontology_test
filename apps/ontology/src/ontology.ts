@@ -73,13 +73,28 @@ export function primaryKey(meta: TypeMeta): PropertyRow {
   return pk;
 }
 
+/** Validated, quoted "<schema>"."<datasource_table>" reference for a type's instance table. */
+function tableRef(type: ObjectTypeRow) {
+  if (!isInstanceSchema(type.schema)) {
+    throw new HTTPException(500, { message: `Type ${type.api_name} points at a non-instance schema` });
+  }
+  return sql.table(`${type.schema}.${assertIdent(type.datasource_table, "datasource_table")}`);
+}
+
+/** Number of rows in a type's instance table, or null if it cannot be counted. */
+export async function countInstances(type: ObjectTypeRow): Promise<number | null> {
+  try {
+    const result = await sql<{ count: string }>`select count(*) as count from ${tableRef(type)}`.execute(db);
+    return Number(result.rows[0]?.count ?? 0);
+  } catch (err) {
+    console.warn(`Could not count instances of ${type.api_name}:`, err);
+    return null;
+  }
+}
+
 /** SELECT <every property as api_name> FROM <schema>.<datasource_table>. */
 export function instanceQuery(meta: TypeMeta) {
-  const { schema, datasource_table } = meta.type;
-  if (!isInstanceSchema(schema)) {
-    throw new HTTPException(500, { message: `Type ${meta.type.api_name} points at a non-instance schema` });
-  }
-  const table = sql.table(`${schema}.${assertIdent(datasource_table, "datasource_table")}`);
+  const table = tableRef(meta.type);
   return db
     .selectFrom(sql`${table}`.as("t"))
     .select(
@@ -87,6 +102,38 @@ export function instanceQuery(meta: TypeMeta) {
         sql.ref(assertIdent(p.datasource_column, "datasource_column")).as(p.api_name),
       ),
     );
+}
+
+/** Escapes LIKE wildcards so user input is matched literally. */
+function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * "Any searchable property contains `text`" (case-insensitive). Searchable = every property of
+ * the type from the metadata except booleans; each column is compared as text, so numbers,
+ * dates, arrays and json are searchable too. The text is a bound parameter.
+ */
+export function searchCondition(meta: TypeMeta, text: string) {
+  const searchable = meta.properties.filter((p) => String(p.data_type) !== "boolean");
+  if (searchable.length === 0) return sql<boolean>`false`;
+  const pattern = `%${escapeLike(text)}%`;
+  return sql<boolean>`(${sql.join(
+    searchable.map(
+      (p) => sql`${sql.ref(assertIdent(p.datasource_column, "column"))}::text ilike ${pattern} escape '\\'`,
+    ),
+    sql` or `,
+  )})`;
+}
+
+/** Number of instances matching a condition built with eq()/inList()/searchCondition(). */
+export async function countWhere(type: ObjectTypeRow, condition: ReturnType<typeof sql<boolean>>): Promise<number> {
+  const result = await db
+    .selectFrom(sql`${tableRef(type)}`.as("t"))
+    .select(sql<string>`count(*)`.as("count"))
+    .where(condition)
+    .executeTakeFirstOrThrow();
+  return Number(result.count);
 }
 
 /** `"col" = $n` with the value bound as a parameter. */
