@@ -1,0 +1,113 @@
+import { sql, type Selectable } from "kysely";
+import { HTTPException } from "hono/http-exception";
+import { db, type LinkTable, type ObjectTypeTable, type PropertyTable } from "./db.ts";
+import { DEFAULT_SCHEMA, isInstanceSchema, type InstanceSchema } from "./schemas.ts";
+
+export type ObjectTypeRow = Selectable<ObjectTypeTable>;
+export type PropertyRow = Selectable<PropertyTable>;
+export type LinkRow = Selectable<LinkTable>;
+export type Instance = Record<string, unknown>;
+
+export interface TypeMeta {
+  type: ObjectTypeRow;
+  properties: PropertyRow[];
+}
+
+// Table/column names come from metadata rows. They are always emitted as quoted identifiers
+// (sql.table / sql.ref), and additionally must look like plain snake_case identifiers.
+const IDENT = /^[a-z_][a-z0-9_]*$/;
+
+function assertIdent(value: string, what: string): string {
+  if (!IDENT.test(value)) {
+    throw new HTTPException(500, { message: `Invalid ${what} in metadata` });
+  }
+  return value;
+}
+
+/** Which schema's metadata tables to read. `?schema=` must be an allowed instance schema. */
+export function resolveMetaSchema(raw: string | undefined): InstanceSchema {
+  const schema = raw ?? DEFAULT_SCHEMA;
+  if (!isInstanceSchema(schema)) {
+    throw new HTTPException(400, { message: `Unknown schema: ${schema}` });
+  }
+  return schema;
+}
+
+async function loadProperties(ms: InstanceSchema, objectTypeId: string): Promise<PropertyRow[]> {
+  return db
+    .withSchema(ms)
+    .selectFrom("property")
+    .selectAll()
+    .where("object_type_id", "=", objectTypeId)
+    .orderBy("api_name")
+    .execute();
+}
+
+/** Look up a type by api_name (404 if absent) and load its properties. */
+export async function loadType(ms: InstanceSchema, apiName: string): Promise<TypeMeta> {
+  const type = await db
+    .withSchema(ms)
+    .selectFrom("object_type")
+    .selectAll()
+    .where("api_name", "=", apiName)
+    .executeTakeFirst();
+  if (!type) throw new HTTPException(404, { message: `Unknown object type: ${apiName}` });
+  return { type, properties: await loadProperties(ms, type.id) };
+}
+
+export async function loadTypeById(ms: InstanceSchema, id: string): Promise<TypeMeta> {
+  const type = await db
+    .withSchema(ms)
+    .selectFrom("object_type")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirstOrThrow();
+  return { type, properties: await loadProperties(ms, type.id) };
+}
+
+export function primaryKey(meta: TypeMeta): PropertyRow {
+  const pk = meta.properties.find((p) => p.is_primary_key);
+  if (!pk) {
+    throw new HTTPException(500, { message: `Type ${meta.type.api_name} has no primary key property` });
+  }
+  return pk;
+}
+
+/** SELECT <every property as api_name> FROM <schema>.<datasource_table>. */
+export function instanceQuery(meta: TypeMeta) {
+  const { schema, datasource_table } = meta.type;
+  if (!isInstanceSchema(schema)) {
+    throw new HTTPException(500, { message: `Type ${meta.type.api_name} points at a non-instance schema` });
+  }
+  const table = sql.table(`${schema}.${assertIdent(datasource_table, "datasource_table")}`);
+  return db
+    .selectFrom(sql`${table}`.as("t"))
+    .select(
+      meta.properties.map((p) =>
+        sql.ref(assertIdent(p.datasource_column, "datasource_column")).as(p.api_name),
+      ),
+    );
+}
+
+/** `"col" = $n` with the value bound as a parameter. */
+export function eq(column: string, value: unknown) {
+  return sql<boolean>`${sql.ref(assertIdent(column, "column"))} = ${value}`;
+}
+
+export function inList(column: string, values: unknown[]) {
+  return sql<boolean>`${sql.ref(assertIdent(column, "column"))} in (${sql.join(values)})`;
+}
+
+export function orderByColumn(column: string) {
+  return sql.ref(assertIdent(column, "column"));
+}
+
+/** Target-side multiplicity of an outbound link (source → target). */
+export function outboundIsMany(c: LinkRow["cardinality"]): boolean {
+  return c === "one_to_many" || c === "many_to_many";
+}
+
+/** Source-side multiplicity of an inbound link (target ← source). */
+export function inboundIsMany(c: LinkRow["cardinality"]): boolean {
+  return c === "many_to_one" || c === "many_to_many";
+}
