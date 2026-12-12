@@ -1,5 +1,5 @@
-import type { Selectable } from "kysely";
-import type { ManufacturingFlagLog } from "../../db.ts";
+import { sql, type Kysely, type Selectable } from "kysely";
+import type { Database, ManufacturingFlagLog } from "../../db.ts";
 import { actorOf, writeAudit } from "../audit.ts";
 import { inTransaction } from "../transaction.ts";
 import { ActionError, type ActionContext, type ActionHandler } from "../types.ts";
@@ -43,6 +43,21 @@ function toFlagLogInstance(row: Selectable<ManufacturingFlagLog>): FlagLogInstan
 }
 
 /**
+ * The next FlagLog id ("FL-1", "FL-2", ...), made here rather than by a table default so Batch.flag works on any flag_log table, with
+ * or without a sequence default on its id. An advisory lock held until the transaction ends makes concurrent flags take turns: without
+ * it, two of them could read the same highest number and both insert the same id.
+ */
+async function nextFlagLogId(trx: Kysely<Database>): Promise<string> {
+  await sql`select pg_advisory_xact_lock(hashtext(${"manufacturing.flag_log.id"}))`.execute(trx);
+  const row = await trx
+    .selectFrom("manufacturing.flag_log")
+    .select(sql<number>`coalesce(max(substring(id from 4)::int), 0) + 1`.as("next"))
+    .where(sql<boolean>`id ~ ${"^FL-[0-9]+$"}`)
+    .executeTakeFirstOrThrow();
+  return `FL-${row.next}`;
+}
+
+/**
  * Batch.flag: raises an open FlagLog on the batch. It only records the concern: the batch itself is not changed, so any status
  * (queued, fermenting, cancelled, ...) can be flagged.
  */
@@ -60,10 +75,12 @@ export const batchFlag: ActionHandler<BatchInstance, BatchFlagParams, BatchFlagR
     const current = await trx.selectFrom("manufacturing.batch").selectAll().where("id", "=", batch.id).forShare().executeTakeFirst();
     if (!current) throw new ActionError(404, `Batch ${batch.id} no longer exists`);
 
-    // id and status come from the table defaults (FL-<n>, 'open'); the time is the pinned server clock, not the database's now().
+    // The id is made by nextFlagLogId, the status comes from the table default ('open'), and the time is the pinned server clock,
+    // not the database's now().
     const flag = await trx
       .insertInto("manufacturing.flag_log")
       .values({
+        id: await nextFlagLogId(trx),
         batch_id: batch.id,
         reason: params.reason,
         severity: params.severity,

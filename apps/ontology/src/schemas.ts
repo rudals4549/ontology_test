@@ -7,8 +7,8 @@
  * a 400. To switch ontologies, change this value (and add that schema's tables to `Database` in db.ts, whose compile-time guard
  * fails until you do).
  */
-// export const ACTIVE_ONTOLOGY_SCHEMA = "manufacturing" as const;
-export const ACTIVE_ONTOLOGY_SCHEMA = "insurance" as const;
+export const ACTIVE_ONTOLOGY_SCHEMA = "manufacturing" as const;
+// export const ACTIVE_ONTOLOGY_SCHEMA = "insurance" as const;
 
 export const INSTANCE_SCHEMAS = [ACTIVE_ONTOLOGY_SCHEMA] as const;
 export type InstanceSchema = (typeof INSTANCE_SCHEMAS)[number];
