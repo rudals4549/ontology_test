@@ -186,3 +186,39 @@ export function runAction(type: string, id: string, actionApiName: string, param
     },
   );
 }
+
+/** Every instance of a type: pages through the list route (200 per request) until the last page. */
+export async function listAllInstances(type: string): Promise<InstanceData[]> {
+  const pageSize = 200; // the server's maximum
+  const all: InstanceData[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await listInstances(type, pageSize, offset);
+    all.push(...page.data);
+    if (page.count < pageSize) return all;
+  }
+}
+
+/** Instances whose properties equal the given values (the list route's `?<property>=<value>` filters). */
+export async function listFiltered(type: string, filters: Record<string, string>, limit = 200): Promise<InstanceData[]> {
+  const params = new URLSearchParams({ ...filters, limit: String(limit) });
+  return (await request<InstanceList>(`/api/objects/${encodeURIComponent(type)}?${params}`)).data;
+}
+
+// ---- audit log ----
+
+export interface AuditEntry {
+  id: string;
+  /** api_name of the action when it ran (snapshot) */
+  action: string;
+  /** current display name of the action; null if the action type no longer exists */
+  actionName: string | null;
+  actor: string;
+  params: unknown;
+  result: unknown;
+  createdAt: string;
+}
+
+/** GET /api/objects/:type/:id/audit — newest first. */
+export async function getAudit(type: string, id: string): Promise<AuditEntry[]> {
+  return (await request<{ data: AuditEntry[] }>(`/api/objects/${encodeURIComponent(type)}/${encodeURIComponent(id)}/audit`)).data;
+}

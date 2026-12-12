@@ -1,3 +1,4 @@
+import "./clock.ts"; // must stay first: patches Date before any other module (or route) runs
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { sql } from "kysely";

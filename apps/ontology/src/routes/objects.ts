@@ -1,8 +1,11 @@
+import { Validator } from "@cfworker/json-schema";
+import { sql } from "kysely";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { InstanceSchema } from "../schemas.ts";
 import {
   eq,
+  escapeLike,
   inboundIsMany,
   inList,
   instanceQuery,
@@ -204,6 +207,50 @@ async function inboundLinks(ms: InstanceSchema, meta: TypeMeta, row: Instance) {
   return Object.fromEntries(entries);
 }
 
+// GET /api/objects/:type/:id/audit[?limit=] — audit_log entries for one object, newest first.
+// Matches on the snapshot columns (target_type_api_name + target_id), so entries stay reachable
+// even if the object or its action definition has since been removed.
+objects.get("/:type/:id/audit", async (c) => {
+  const ms = resolveMetaSchema(c.req.query("schema"));
+  const meta = await loadType(ms, c.req.param("type"));
+  const id = c.req.param("id");
+  const limit = intParam(c.req.query("limit"), "limit", 100, 1, 500);
+
+  const rows = await db
+    .withSchema(ms)
+    .selectFrom("audit_log")
+    .leftJoin("action_type", "action_type.id", "audit_log.action_type_id")
+    .select([
+      "audit_log.id",
+      "audit_log.action_api_name",
+      "action_type.name as action_name",
+      "audit_log.actor",
+      "audit_log.params",
+      "audit_log.result",
+      "audit_log.created_at",
+    ])
+    .where("audit_log.target_type_api_name", "=", meta.type.api_name)
+    .where("audit_log.target_id", "=", id)
+    .orderBy("audit_log.created_at", "desc")
+    .orderBy("audit_log.id")
+    .limit(limit)
+    .execute();
+
+  return c.json({
+    objectType: meta.type.api_name,
+    id,
+    data: rows.map((r) => ({
+      id: r.id,
+      action: r.action_api_name, // snapshot taken when the action ran
+      actionName: r.action_name, // current display name; null if the action type was deleted
+      actor: r.actor,
+      params: r.params,
+      result: r.result,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
 // GET /api/objects/:type/:id — instance + one hop of links in both directions
 objects.get("/:type/:id", async (c) => {
   const ms = resolveMetaSchema(c.req.query("schema"));
@@ -217,4 +264,152 @@ objects.get("/:type/:id", async (c) => {
 
   const [outbound, inbound] = await Promise.all([outboundLinks(ms, meta, row), inboundLinks(ms, meta, row)]);
   return c.json({ objectType: meta.type.api_name, properties: row, links: { outbound, inbound } });
+});
+
+// ---- POST /api/objects/:type/query ----------------------------------------------------------
+
+const FILTER_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "contains", "isNull", "isNotNull"] as const;
+type FilterOp = (typeof FILTER_OPS)[number];
+const MAX_FILTERS = 20;
+const MAX_IN_VALUES = 100;
+
+const queryBodyValidator = new Validator(
+  {
+    type: "object",
+    properties: {
+      filters: {
+        type: "array",
+        maxItems: MAX_FILTERS,
+        items: {
+          type: "object",
+          properties: {
+            property: { type: "string", minLength: 1 },
+            op: { enum: [...FILTER_OPS] },
+            value: {},
+          },
+          required: ["property", "op"],
+          additionalProperties: false,
+        },
+      },
+      limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT },
+      offset: { type: "integer", minimum: 0 },
+    },
+    additionalProperties: false,
+  },
+  "2020-12",
+);
+
+const COMPARISON_SQL = { gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
+
+/**
+ * One `{property, op, value}` filter as a SQL condition. The column comes from metadata (validated and
+ * quoted by the helpers in ontology.ts); every value is a bound parameter and is coerced by the
+ * property's data type, exactly like the GET list route.
+ */
+function filterCondition(meta: TypeMeta, f: { property: string; op: FilterOp; value?: unknown }) {
+  const prop = meta.properties.find((p) => p.api_name === f.property);
+  if (!prop) throw new HTTPException(400, { message: `Unknown property filter: ${f.property}` });
+  const column = sql.ref(prop.datasource_column);
+  const hasValue = f.value !== undefined && f.value !== null;
+
+  if (f.op === "isNull" || f.op === "isNotNull") {
+    if (hasValue) throw new HTTPException(400, { message: `${f.op} takes no value (property ${f.property})` });
+    return f.op === "isNull" ? sql<boolean>`${column} is null` : sql<boolean>`${column} is not null`;
+  }
+  if (!hasValue) throw new HTTPException(400, { message: `${f.op} needs a value (property ${f.property})` });
+
+  // Scalars are coerced from their string form so that "5", 5 and "2026-04-30" follow the same rules as ?prop=value.
+  const scalar = (v: unknown) => {
+    if (typeof v !== "string" && typeof v !== "number") {
+      throw new HTTPException(400, { message: `Value for ${f.property} must be a string or number` });
+    }
+    return coerce(prop, String(v));
+  };
+
+  switch (f.op) {
+    case "eq":
+      return eq(prop.datasource_column, scalar(f.value));
+    case "neq":
+      // "is distinct from" so that rows where the property is NULL count as "not equal".
+      return sql<boolean>`${column} is distinct from ${scalar(f.value)}`;
+    case "gt":
+    case "gte":
+    case "lt":
+    case "lte": {
+      if (prop.data_type !== "number" && prop.data_type !== "datetime") {
+        throw new HTTPException(400, { message: `${f.op} works on number and datetime properties, not ${prop.data_type} (${f.property})` });
+      }
+      return sql<boolean>`${column} ${sql.raw(COMPARISON_SQL[f.op])} ${scalar(f.value)}`;
+    }
+    case "in": {
+      if (!Array.isArray(f.value) || f.value.length === 0 || f.value.length > MAX_IN_VALUES) {
+        throw new HTTPException(400, { message: `in needs an array of 1-${MAX_IN_VALUES} values (property ${f.property})` });
+      }
+      return inList(prop.datasource_column, f.value.map(scalar));
+    }
+    case "contains": {
+      if (typeof f.value !== "string") throw new HTTPException(400, { message: `contains needs a string value (property ${f.property})` });
+      if (prop.data_type === "string[]") {
+        // Array property: true when one element equals the value.
+        return sql<boolean>`${f.value} = any(${column})`;
+      }
+      if (prop.data_type !== "string" && prop.data_type !== "enum") {
+        throw new HTTPException(400, { message: `contains works on string, enum and string[] properties, not ${prop.data_type} (${f.property})` });
+      }
+      // Text property: case-insensitive substring match with LIKE wildcards escaped.
+      return sql<boolean>`${column}::text ilike ${`%${escapeLike(f.value)}%`} escape '\\'`;
+    }
+  }
+}
+
+// Body: { filters?: [{ property, op, value? }], limit?, offset? } — all filters are ANDed.
+// Same row shape as the GET list route, plus `total` (matches ignoring limit/offset).
+objects.post("/:type/query", async (c) => {
+  const ms = resolveMetaSchema(c.req.query("schema"));
+  const meta = await loadType(ms, c.req.param("type"));
+  const pk = primaryKey(meta);
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw new HTTPException(400, { message: "Body must be valid JSON" });
+  }
+  const verdict = queryBodyValidator.validate(body);
+  if (!verdict.valid) {
+    return c.json(
+      { error: "Invalid query", details: verdict.errors.map((e) => ({ path: e.instanceLocation, message: e.error })) },
+      400,
+    );
+  }
+  const { filters = [], limit = DEFAULT_LIMIT, offset = 0 } = body as {
+    filters?: { property: string; op: FilterOp; value?: unknown }[];
+    limit?: number;
+    offset?: number;
+  };
+
+  const conditions = filters.map((f) => filterCondition(meta, f));
+  const condition = conditions.length === 0 ? sql<boolean>`true` : sql<boolean>`(${sql.join(conditions, sql` and `)})`;
+
+  let rows: Instance[];
+  let total: number;
+  try {
+    [rows, total] = await Promise.all([
+      instanceQuery(meta)
+        .where(condition)
+        .orderBy(orderByColumn(pk.datasource_column))
+        .limit(limit)
+        .offset(offset)
+        .execute() as Promise<Instance[]>,
+      countWhere(meta.type, condition),
+    ]);
+  } catch (err) {
+    // SQLSTATE class 22 = data exception (e.g. 5.5 for an integer column, out-of-range value).
+    if (typeof err === "object" && err !== null && "code" in err && String(err.code).startsWith("22")) {
+      throw new HTTPException(400, { message: "A filter value is not valid for its property" });
+    }
+    throw err;
+  }
+
+  return c.json({ objectType: meta.type.api_name, limit, offset, count: rows.length, total, data: rows });
 });

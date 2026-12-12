@@ -105,7 +105,7 @@ export function instanceQuery(meta: TypeMeta) {
 }
 
 /** Escapes LIKE wildcards so user input is matched literally. */
-function escapeLike(text: string): string {
+export function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
