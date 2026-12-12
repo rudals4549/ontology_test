@@ -4,6 +4,9 @@ import type { InstanceSchema } from "./schemas.ts";
 
 // numeric columns (capacity, temperatures, sugar levels...) come back from pg as strings by default.
 pg.types.setTypeParser(pg.types.builtins.NUMERIC, (v: string) => parseFloat(v));
+// DATE columns (incident dates, policy periods...) stay as their "YYYY-MM-DD" text. By default pg builds a Date at the server's LOCAL
+// midnight, which JSON turns into the previous day's evening in UTC (2026-01-01 became 2025-12-31T15:00:00.000Z on a UTC+9 server).
+pg.types.setTypeParser(pg.types.builtins.DATE, (v: string) => v);
 
 type Json = unknown;
 
@@ -182,6 +185,54 @@ export interface ManufacturingFlagLog {
   resolved_at: Date | null;
 }
 
+/** Insurance instance tables (see sql/insurance-base.sql). DATE columns arrive as "YYYY-MM-DD" strings, NUMERIC as number. */
+export interface InsurancePolicy {
+  id: string;
+  policy_number: string;
+  customer_id: string | null;
+  template_id: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  premium: number | null;
+  status: string;
+  driver_scope: string | null;
+  reporting_window_days: number | null;
+}
+
+export interface InsuranceCoverageClause {
+  id: string;
+  policy_template_id: string | null;
+  policy_id: string | null;
+  effect: string;
+  category: string | null;
+  text: string | null;
+  overrides_clause_id: string | null;
+  limit_amount: number | null;
+  deductible_amount: number | null;
+}
+
+export interface InsuranceClaim {
+  id: string;
+  claim_number: string;
+  policy_id: string | null;
+  customer_id: string | null;
+  incident_date: string | null;
+  filed_date: string | null;
+  claim_type: string | null;
+  amount_claimed: number | null;
+  status: string;
+  narrative: string | null;
+  documents_complete: boolean | null;
+}
+
+/** Data issues (see sql/insurance-claim-actions.sql): a data-quality problem found on a claim. */
+export interface InsuranceDataIssue {
+  id: Generated<string>;
+  claim_id: string;
+  reason: string;
+  status: Generated<"open" | "resolved">;
+}
+
 export interface Database {
   // schema-agnostic
   object_type: ObjectTypeTable;
@@ -201,6 +252,11 @@ export interface Database {
   "manufacturing.recipe": ManufacturingRecipe;
   "manufacturing.quality_test": ManufacturingQualityTest;
   "manufacturing.flag_log": ManufacturingFlagLog;
+
+  "insurance.policy": InsurancePolicy;
+  "insurance.coverage_clause": InsuranceCoverageClause;
+  "insurance.claim": InsuranceClaim;
+  "insurance.data_issue": InsuranceDataIssue;
 }
 
 // Compile-time guard: every key above that is schema-prefixed must use a known instance schema.

@@ -12,6 +12,8 @@
     "monitoring-agent": "node --env-file=../../.env src/agents/manufacturing/monitoringAgent.ts",
     "planning-agent": "node --env-file=../../.env src/agents/manufacturing/planning.ts",
     "verification-agent": "node --env-file=../../.env src/agents/manufacturing/verification.ts",
+    "coverage-explanation-agent": "node --env-file=../../.env src/agents/insurance/coverageExplanationAgent.ts",
+    "claim-triage-agent": "node --env-file=../../.env src/agents/insurance/claimTriageAgent.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
